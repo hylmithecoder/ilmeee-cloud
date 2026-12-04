@@ -1,0 +1,40 @@
+[package]
+name = "ilmeee-cloud"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Online workspace server for the Ilmeee Engine: realtime collab + Cloudflare R2 + dashboard + Google Drive backups"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+# The realtime protocol lives in the engine repo (server/realtime) and is shared
+# with the local/LAN server. Bump `branch`/`rev` together with the engine.
+ilmeee-realtime = { git = "https://github.com/hylmithecoder/gameengine", branch = "claude/cloud-blob-backend" }
+
+aws-config = { version = "1.13", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }
+aws-sdk-s3 = { version = "1.163", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+flate2 = "1.1"
+futures-util = "0.3"
+hex = "0.4"
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "form", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tar = "0.4"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

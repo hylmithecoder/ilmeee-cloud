@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Ilmeee Cloud — Dashboard</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #16181d; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #3b6ef5; --accent-soft: #e8eefe; --ok: #15803d; --ok-soft: #e7f6ec;
+    --warn: #b45309; --warn-soft: #fdf3e2; --bad: #b91c1c; --bad-soft: #fdeaea;
+    --radius: 12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #171a21; --text: #e7e9ee; --muted: #9aa1ad; --line: #262a33;
+      --accent: #7c9cff; --accent-soft: #1d2540; --ok: #4ade80; --ok-soft: #14271c;
+      --warn: #fbbf24; --warn-soft: #2a2110; --bad: #f87171; --bad-soft: #2c1517;
+      --on-accent: #0f1115;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 24px;
+    border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  header .spacer { flex: 1; }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 8px; }
+  .card h2 .spacer { flex: 1; }
+  .stat .label { color: var(--muted); font-size: 12px; }
+  .stat .value { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 8px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; }
+  .name { font-weight: 600; }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .peers { display: flex; flex-wrap: wrap; gap: 6px; }
+  .peer { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 6px;
+    border-radius: 99px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; }
+  .peer i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.bad { background: var(--bad-soft); color: var(--bad); }
+  .pill.info { background: var(--accent-soft); color: var(--accent); }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-weight: 550; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+  button.primary:hover { filter: brightness(1.08); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.small { padding: 4px 10px; font-size: 12px; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .two { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  @media (max-width: 860px) { .two { grid-template-columns: 1fr; } main { padding: 16px; } }
+  .history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 340px; overflow: auto; }
+  .history li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: 8px; }
+  .history .err { grid-column: 1 / -1; color: var(--bad); font-size: 12px; word-break: break-word; }
+  .empty { color: var(--muted); padding: 18px 0; text-align: center; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { border: 0; background: transparent; color: var(--muted); padding: 4px 10px; }
+  .tabs button.on { background: var(--accent-soft); color: var(--accent); }
+  #login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  #login form { width: 100%; max-width: 340px; }
+  #login h1 { font-size: 18px; margin: 0 0 4px; }
+  #login input { width: 100%; font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); margin: 16px 0 12px; }
+  #login input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  #login button { width: 100%; padding: 9px; }
+  #login .error { color: var(--bad); font-size: 13px; min-height: 20px; margin-top: 8px; }
+  #toast { position: fixed; right: 20px; bottom: 20px; padding: 10px 14px; border-radius: 10px;
+    background: var(--text); color: var(--bg); font-size: 13px; opacity: 0; transform: translateY(8px);
+    transition: all .2s; pointer-events: none; max-width: 420px; }
+  #toast.show { opacity: 1; transform: none; }
+  .table-wrap { overflow-x: auto; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<section id="login" hidden>
+  <form class="card" id="login-form">
+    <h1>Ilmeee Cloud</h1>
+    <div class="muted">Dashboard admin workspace online</div>
+    <input type="password" id="password" placeholder="Password admin" autocomplete="current-password" required>
+    <button class="primary" type="submit">Masuk</button>
+    <div class="error" id="login-error"></div>
+  </form>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <div>
+      <h1>Ilmeee Cloud</h1>
+      <div class="sub" id="versions">—</div>
+    </div>
+    <span class="pill ok" id="health">online</span>
+    <div class="spacer"></div>
+    <span class="sub" id="updated">—</span>
+    <button class="small" id="logout">Keluar</button>
+  </header>
+
+  <main>
+    <div class="grid">
+      <div class="card stat"><div class="label">Workspace</div><div class="value" id="s-rooms">—</div><div class="hint" id="s-rooms-hint">&nbsp;</div></div>
+      <div class="card stat"><div class="label">Peer online</div><div class="value" id="s-peers">—</div><div class="hint" id="s-peers-hint">&nbsp;</div></div>
+      <div class="card stat"><div class="label">Storage</div><div class="value" id="s-storage">—</div><div class="bar"><i id="s-storage-bar" style="width:0"></i></div><div class="hint" id="s-storage-hint">&nbsp;</div></div>
+      <div class="card stat"><div class="label">Uptime</div><div class="value" id="s-uptime">—</div><div class="hint" id="s-token">&nbsp;</div></div>
+    </div>
+
+    <div class="card">
+      <h2>Workspace online <span class="spacer"></span><span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400" id="rooms-count"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Nama</th><th>Siapa yang online</th><th class="num">Objek</th><th class="num">File project</th>
+            <th>Aktivitas terakhir</th><th>Export terakhir</th><th></th>
+          </tr></thead>
+          <tbody id="rooms"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="rooms-empty" hidden>Belum ada workspace online.</div>
+    </div>
+
+    <div class="two">
+      <div class="card">
+        <h2>Backup</h2>
+        <dl class="kv" id="backup-config"></dl>
+        <div class="actions">
+          <button class="primary" id="btn-state">Backup state sekarang</button>
+          <button id="btn-scheduled">Jalankan backup lengkap</button>
+        </div>
+        <h2 style="margin-top:20px">Riwayat</h2>
+        <ul class="history" id="history"></ul>
+        <div class="empty" id="history-empty" hidden>Belum ada backup.</div>
+      </div>
+
+      <div class="card">
+        <h2>File backup <span class="spacer"></span>
+          <span class="tabs"><button data-tab="r2" class="on">R2</button><button data-tab="drive">Google Drive</button></span>
+          <button class="small" id="btn-refresh-backups">Muat ulang</button>
+        </h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nama</th><th class="num">Ukuran</th><th>Waktu</th></tr></thead>
+            <tbody id="backup-files"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="backup-files-empty" hidden>—</div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const bytes = (n) => {
+    if (n == null) return "—";
+    const u = ["B","KB","MB","GB","TB"]; let i = 0; n = Number(n);
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + u[i];
+  };
+  const ago = (unix) => {
+    if (!unix) return "—";
+    const s = Math.max(0, Date.now() / 1000 - unix);
+    if (s < 60) return "baru saja";
+    if (s < 3600) return Math.floor(s / 60) + " menit lalu";
+    if (s < 86400) return Math.floor(s / 3600) + " jam lalu";
+    return Math.floor(s / 86400) + " hari lalu";
+  };
+  const when = (unix) => unix ? new Date(unix * 1000).toLocaleString("id-ID", {dateStyle: "medium", timeStyle: "short"}) : "—";
+  const duration = (s) => {
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? `${d}h ${h}j` : h ? `${h}j ${m}m` : `${m}m`;
+  };
+  const color = (c) => "#" + (Number(c) >>> 0 & 0xffffff).toString(16).padStart(6, "0");
+  let toastTimer;
+  const toast = (msg) => {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
+  };
+
+  async function api(path, opts = {}) {
+    const r = await fetch(path, {
+      credentials: "same-origin",
+      ...opts,
+      headers: { "Content-Type": "application/json", "X-Ilmeee-Admin": "1", ...(opts.headers || {}) },
+    });
+    if (r.status === 401) { showLogin(); throw new Error("login"); }
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+    return body;
+  }
+
+  function showLogin() { $("app").hidden = true; $("login").hidden = false; $("password").focus(); stop(); }
+  function showApp() { $("login").hidden = true; $("app").hidden = false; start(); }
+
+  $("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("login-error").textContent = "";
+    try {
+      await api("/admin/login", { method: "POST", body: JSON.stringify({ password: $("password").value }) });
+      $("password").value = "";
+      showApp();
+    } catch (err) {
+      if (err.message !== "login") $("login-error").textContent = "Password salah.";
+      else $("login-error").textContent = "Password salah.";
+    }
+  });
+  $("logout").addEventListener("click", async () => {
+    await fetch("/admin/logout", { method: "POST", credentials: "same-origin" });
+    showLogin();
+  });
+
+  let driveOn = false;
+  function renderOverview(o) {
+    $("versions").textContent = `ilmeee-cloud ${o.version} · realtime ${o.realtime_version}`;
+    $("s-rooms").textContent = o.rooms;
+    $("s-rooms-hint").textContent = `maks ${o.limits.max_rooms} · ${o.limits.max_peers_per_room} peer/workspace`;
+    $("s-peers").textContent = o.peers;
+    $("s-peers-hint").textContent = o.peers ? "sedang mengedit" : "tidak ada yang online";
+    const st = o.storage;
+    if (st.backend === "off") {
+      $("s-storage").textContent = "mati"; $("s-storage-hint").textContent = "file project nonaktif";
+    } else {
+      $("s-storage").textContent = bytes(st.bytes);
+      const pct = st.budget_bytes ? Math.min(100, st.bytes / st.budget_bytes * 100) : 0;
+      $("s-storage-bar").style.width = pct.toFixed(1) + "%";
+      $("s-storage-hint").textContent = st.backend === "r2"
+        ? `R2 · ${st.bucket} · ${st.blobs} blob · batas ${bytes(st.budget_bytes)}`
+        : `disk server · batas ${bytes(st.budget_bytes)}`;
+    }
+    $("s-uptime").textContent = duration(o.uptime_secs);
+    $("s-token").innerHTML = o.token_set
+      ? '<span class="pill ok">token aktif</span>'
+      : '<span class="pill bad">ILMEEE_RT_TOKEN kosong</span>';
+
+    const b = o.backup;
+    driveOn = b.drive;
+    const yes = (on, txt) => on ? `<span class="pill ok">${txt || "aktif"}</span>` : `<span class="pill warn">belum diatur</span>`;
+    $("backup-config").innerHTML = `
+      <dt>Cloudflare R2</dt><dd>${yes(b.r2)}</dd>
+      <dt>Google Drive</dt><dd>${yes(b.drive)}</dd>
+      <dt>Jadwal</dt><dd>${b.interval_hours ? "tiap " + b.interval_hours + " jam" : "manual saja"}</dd>
+      <dt>Disimpan</dt><dd>${b.keep} terbaru</dd>
+      <dt>Terakhir</dt><dd>${b.last_run_unix ? when(b.last_run_unix) + ` <span class="muted">(${ago(b.last_run_unix)})</span>` : "—"}</dd>
+      <dt>Berikutnya</dt><dd>${b.next_run_unix ? when(b.next_run_unix) : "—"}</dd>
+      <dt>Status</dt><dd>${b.running ? '<span class="pill info">berjalan…</span>' : '<span class="muted">siap</span>'}</dd>`;
+    $("btn-state").disabled = b.running;
+    $("btn-scheduled").disabled = b.running;
+
+    const h = b.history || [];
+    $("history-empty").hidden = h.length > 0;
+    $("history").innerHTML = h.map((e) => `
+      <li>
+        <div><span class="name">${e.kind === "state" ? "State" : "Workspace " + esc(e.room)}</span>
+          <span class="muted"> · ${bytes(e.bytes)} · ${e.targets.length ? esc(e.targets.join(" + ")) : "—"}</span></div>
+        <div class="muted">${ago(e.at_unix)}</div>
+        <div class="mono muted" style="grid-column:1/-1">${esc(e.name)}</div>
+        ${e.error ? `<div class="err">${esc(e.error)}</div>` : ""}
+      </li>`).join("");
+  }
+
+  function renderRooms(list) {
+    $("rooms-empty").hidden = list.length > 0;
+    $("rooms-count").textContent = list.length ? list.length + " workspace" : "";
+    $("rooms").innerHTML = list.map((r) => {
+      const peers = r.peers.length
+        ? `<div class="peers">${r.peers.map((p) => `<span class="peer"><i style="background:${color(p.color)}"></i>${esc(p.name)}</span>`).join("")}</div>`
+        : '<span class="muted">—</span>';
+      const files = r.files ? `${r.files.count} · ${bytes(r.files.bytes)}` : '<span class="muted">—</span>';
+      return `<tr>
+        <td class="name">${esc(r.name)}</td>
+        <td>${peers}</td>
+        <td class="num">${r.objects}</td>
+        <td class="num">${files}</td>
+        <td>${ago(r.updated_unix)}</td>
+        <td>${r.last_export_unix ? ago(r.last_export_unix) : '<span class="muted">belum</span>'}</td>
+        <td><button class="small" data-export="${esc(r.name)}" ${driveOn ? "" : "disabled title=\"Google Drive belum diatur\""}>Backup ke Drive</button></td>
+      </tr>`;
+    }).join("");
+  }
+
+  let backupTab = "r2", backupData = null;
+  function renderBackupFiles() {
+    const rows = [];
+    const d = backupData;
+    let note = "";
+    if (!d) note = "Memuat…";
+    else if (backupTab === "r2") {
+      if (d.r2 == null) note = "R2 belum diatur.";
+      else if (d.r2.error) note = "Gagal: " + d.r2.error;
+      else for (const o of d.r2) rows.push([o.key.split("/").slice(-1)[0], o.size, o.modified_unix ? when(o.modified_unix) : "—"]);
+    } else {
+      if (d.drive == null) note = "Google Drive belum diatur.";
+      else if (d.drive.error) note = "Gagal: " + d.drive.error;
+      else for (const f of d.drive) rows.push([f.name, f.size, f.createdTime ? new Date(f.createdTime).toLocaleString("id-ID", {dateStyle: "medium", timeStyle: "short"}) : "—"]);
+    }
+    if (!note && !rows.length) note = "Belum ada file backup.";
+    $("backup-files-empty").hidden = !note;
+    $("backup-files-empty").textContent = note;
+    $("backup-files").innerHTML = rows.map(([n, s, t]) =>
+      `<tr><td class="mono">${esc(n)}</td><td class="num">${bytes(s)}</td><td>${esc(t)}</td></tr>`).join("");
+  }
+  async function loadBackups() {
+    backupData = null; renderBackupFiles();
+    try { backupData = await api("/admin/api/backups"); } catch (e) { backupData = { r2: { error: e.message }, drive: { error: e.message } }; }
+    renderBackupFiles();
+  }
+  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+    backupTab = b.dataset.tab; renderBackupFiles();
+  }));
+  $("btn-refresh-backups").addEventListener("click", loadBackups);
+
+  async function startBackup(body, label) {
+    try {
+      await api("/admin/api/backups", { method: "POST", body: JSON.stringify(body) });
+      toast(label + " dimulai. Riwayat akan diperbarui.");
+      refresh();
+      setTimeout(loadBackups, 8000);
+    } catch (e) { if (e.message !== "login") toast("Gagal: " + e.message); }
+  }
+  $("btn-state").addEventListener("click", () => startBackup({ kind: "state" }, "Backup state"));
+  $("btn-scheduled").addEventListener("click", () => startBackup({ kind: "scheduled" }, "Backup lengkap"));
+  $("rooms").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-export]");
+    if (b) startBackup({ kind: "workspace", room: b.dataset.export }, "Export " + b.dataset.export);
+  });
+
+  async function refresh() {
+    try {
+      const [o, r] = await Promise.all([api("/admin/api/overview"), api("/admin/api/rooms")]);
+      renderOverview(o); renderRooms(r.rooms);
+      $("health").className = "pill ok"; $("health").textContent = "online";
+      $("updated").textContent = "diperbarui " + new Date().toLocaleTimeString("id-ID");
+    } catch (e) {
+      if (e.message === "login") return;
+      $("health").className = "pill bad"; $("health").textContent = "tidak terhubung";
+    }
+  }
+  let timer = null;
+  function start() { refresh(); loadBackups(); stop(); timer = setInterval(refresh, 5000); }
+  function stop() { if (timer) clearInterval(timer); timer = null; }
+
+  // Logged in already? The API answers 401 otherwise.
+  fetch("/admin/api/overview", { credentials: "same-origin" })
+    .then((r) => r.status === 401 ? showLogin() : showApp())
+    .catch(showLogin);
+})();
+</script>
+</body>
+</html>

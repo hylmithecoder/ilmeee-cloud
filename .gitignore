@@ -1,0 +1,6 @@
+/target
+/build
+/data
+.env
+# Local override pointing ilmeee-realtime at a GameEngine checkout (see README)
+.cargo/config.toml

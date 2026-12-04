@@ -1,0 +1,112 @@
+name: ilmeee-cloud — Test & Deploy
+
+# Online workspace server (realtime + Cloudflare R2 + dashboard + Drive backups).
+# Built as a static musl binary and uploaded to the servertunnel app, like the
+# realtime server in the engine repo.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: make lint
+
+      - name: Tests
+        run: make test
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # Settings → Environments → production:
+    #   DEPLOY_TOKEN (secret)   deploy token of the servertunnel app
+    #   DEPLOY_URL   (variable) https://<dashboard host>/deploy/v1/apps/<slug>/releases
+    # Runtime settings (ILMEEE_RT_TOKEN, R2_*, GDRIVE_*, ADMIN_PASSWORD, ...) go in
+    # the app's Environment box on the dashboard, not here.
+    environment: production
+    timeout-minutes: 40
+    concurrency:
+      group: deploy-ilmeee-cloud-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      # The server is Alpine Linux (musl). TLS to R2/Google is rustls (aws-lc),
+      # which compiles C code: musl-tools provides the musl C compiler.
+      - name: musl toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: musl
+
+      - name: Build static binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: |
+          make build TARGET=x86_64-unknown-linux-musl
+          file build/ilmeee-cloud
+          if file build/ilmeee-cloud | grep -q "dynamically linked"; then
+            echo "::error::binary is dynamically linked"; exit 1
+          fi
+
+      - name: Smoke test the release binary
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-data
+          PORT=39240 HOST=127.0.0.1 RT_DATA_DIR=smoke-data ./build/ilmeee-cloud > smoke.log 2>&1 &
+          pid=$!
+          for _ in $(seq 1 50); do
+            curl -fsS http://127.0.0.1:39240/health && break
+            sleep 0.2
+          done
+          curl -fsS http://127.0.0.1:39240/health | jq -e '.status == "ok" and .file_uploads == true'
+          kill "$pid"; wait "$pid" || true
+          cat smoke.log
+
+      - name: Deploy to servertunnel
+        env:
+          DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_URL" ] || [ -z "$DEPLOY_TOKEN" ]; then
+            echo "::notice::DEPLOY_URL / DEPLOY_TOKEN not set in the production environment: skipping deploy"
+            exit 0
+          fi
+          BIN=build/ilmeee-cloud
+          VERSION="$(date -u +%Y%m%d)-${GITHUB_SHA::7}-r${GITHUB_RUN_NUMBER}"
+          echo "Uploading $VERSION ($(du -h "$BIN" | cut -f1))"
+          code=$(curl -sS -o response.json -w '%{http_code}' --max-time 900 \
+            -X POST "$DEPLOY_URL" \
+            -H "Authorization: Bearer $DEPLOY_TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            -H "X-Release-Version: $VERSION" \
+            -H "X-Release-Commit: $GITHUB_SHA" \
+            -H "X-Content-Sha256: $(sha256sum "$BIN" | cut -d' ' -f1)" \
+            --data-binary @"$BIN") || code=000
+          jq . response.json 2>/dev/null || cat response.json 2>/dev/null || true
+          if [ "$code" != "201" ]; then
+            echo "::error::Deploy failed (HTTP $code)"
+            exit 1
+          fi
+          echo "### Deployed ilmeee-cloud $VERSION" >> "$GITHUB_STEP_SUMMARY"
