@@ -1307,7 +1307,7 @@ dependencies = [
 [[package]]
 name = "ilmeee-realtime"
 version = "0.1.0"
-source = "git+https://github.com/hylmithecoder/gameengine?branch=claude%2Fcloud-blob-backend#539fabf4545a58631d976efd53f635e0438c648b"
+source = "git+https://github.com/hylmithecoder/gameengine?branch=main#cf77acecd0c96d16308e2dc982817804a8bfb8b8"
 dependencies = [
  "axum",
  "futures-util",
