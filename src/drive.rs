@@ -1,9 +1,12 @@
 //! Google Drive, for backups only (never live storage: Drive has rate limits).
 //!
-//! Auth: an OAuth "Desktop app" client of the owner's Google Cloud project and
-//! a refresh token for the `drive.file` scope (the server only ever sees files
-//! it created). Get the token once with `ilmeee-cloud drive-auth` on a computer
-//! with a browser, then put it in `GDRIVE_REFRESH_TOKEN` on the server.
+//! Auth: an OAuth client of the owner's Google Cloud project and a refresh
+//! token for the `drive.file` scope (the server only ever sees files it
+//! created). Two ways to get the token:
+//!   - dashboard: Google Drive → Connect (client type "Web application", see
+//!     drive_auth.rs); the token is kept in `RT_DATA_DIR/.drive-auth.json`;
+//!   - `ilmeee-cloud drive-auth` on a computer with a browser (client type
+//!     "Desktop app"), then `GDRIVE_REFRESH_TOKEN` on the server.
 
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -15,8 +18,9 @@ use tokio::sync::Mutex;
 use crate::settings::DriveSettings;
 
 pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
-const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const GOOGLE_APIS: &str = "https://www.googleapis.com";
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 
@@ -272,6 +276,65 @@ async fn ok_json<T: for<'de> Deserialize<'de>>(
     resp.json::<T>().await.map_err(|e| format!("{what}: {e}"))
 }
 
+/// Google's consent page for `drive.file`, asking for a refresh token
+/// (`access_type=offline`, `prompt=consent` so it is sent every time).
+pub fn consent_url(client_id: &str, redirect: &str, state: &str) -> Result<String, String> {
+    reqwest::Url::parse_with_params(
+        AUTH_URL,
+        &[
+            ("client_id", client_id),
+            ("redirect_uri", redirect),
+            ("response_type", "code"),
+            ("scope", SCOPE),
+            ("access_type", "offline"),
+            ("prompt", "consent"),
+            ("state", state),
+        ],
+    )
+    .map(|u| u.to_string())
+    .map_err(|e| e.to_string())
+}
+
+/// Authorization code -> refresh token.
+pub async fn exchange_code(
+    token_url: &str,
+    client_id: &str,
+    client_secret: &str,
+    code: &str,
+    redirect: &str,
+) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Resp {
+        refresh_token: Option<String>,
+    }
+    let resp = Client::new()
+        .post(token_url)
+        .form(&[
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("code", code),
+            ("redirect_uri", redirect),
+            ("grant_type", "authorization_code"),
+        ])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let r: Resp = ok_json(resp, "code exchange").await?;
+    r.refresh_token.ok_or_else(|| {
+        "Google tidak mengirim refresh token (hapus akses app di akun Google lalu ulangi)".into()
+    })
+}
+
+/// Best effort: tells Google to forget the token (Disconnect).
+pub async fn revoke(token: &str) {
+    let _ = Client::new()
+        .post(REVOKE_URL)
+        .form(&[("token", token)])
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await;
+}
+
 /// `ilmeee-cloud drive-auth`: loopback OAuth flow that prints a refresh token.
 /// Run it on a computer with a browser (not on the VPS).
 pub async fn interactive_auth(client_id: &str, client_secret: &str) -> Result<String, String> {
@@ -282,19 +345,7 @@ pub async fn interactive_auth(client_id: &str, client_secret: &str) -> Result<St
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let redirect = format!("http://127.0.0.1:{port}");
     let state = hex::encode(rand::random::<[u8; 16]>());
-    let url = reqwest::Url::parse_with_params(
-        AUTH_URL,
-        &[
-            ("client_id", client_id),
-            ("redirect_uri", redirect.as_str()),
-            ("response_type", "code"),
-            ("scope", SCOPE),
-            ("access_type", "offline"),
-            ("prompt", "consent"),
-            ("state", state.as_str()),
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+    let url = consent_url(client_id, &redirect, &state)?;
     println!("Buka URL ini di browser, login dengan akun Google tujuan backup:\n\n{url}\n");
     println!("Menunggu redirect di {redirect} ...");
 
@@ -336,24 +387,5 @@ pub async fn interactive_auth(client_id: &str, client_secret: &str) -> Result<St
         }
     };
 
-    #[derive(Deserialize)]
-    struct Resp {
-        refresh_token: Option<String>,
-    }
-    let resp = Client::new()
-        .post(TOKEN_URL)
-        .form(&[
-            ("client_id", client_id),
-            ("client_secret", client_secret),
-            ("code", code.as_str()),
-            ("redirect_uri", redirect.as_str()),
-            ("grant_type", "authorization_code"),
-        ])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let r: Resp = ok_json(resp, "code exchange").await?;
-    r.refresh_token.ok_or_else(|| {
-        "Google tidak mengirim refresh token (hapus akses app di akun Google lalu ulangi)".into()
-    })
+    exchange_code(TOKEN_URL, client_id, client_secret, &code, &redirect).await
 }

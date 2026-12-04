@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 # The realtime protocol lives in the engine repo (server/realtime) and is shared
 # with the local/LAN server. Bump `branch`/`rev` together with the engine.
-ilmeee-realtime = { git = "https://github.com/hylmithecoder/gameengine", branch = "claude/cloud-blob-backend" }
+ilmeee-realtime = { git = "https://github.com/hylmithecoder/gameengine", branch = "main" }
 
 aws-config = { version = "1.13", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }
 aws-sdk-s3 = { version = "1.163", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }

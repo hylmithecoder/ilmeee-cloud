@@ -33,7 +33,9 @@ pub struct DriveSettings {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub r2: Option<R2Settings>,
-    pub drive: Option<DriveSettings>,
+    /// Drive values from the environment, possibly incomplete: the dashboard
+    /// can supply the rest (drive_auth.rs). Complete = `drive_from_env()`.
+    pub drive_env: DriveSettings,
     /// Dashboard password; empty = dashboard off.
     pub admin_password: String,
     /// Scheduled backups; zero = only on demand from the dashboard.
@@ -79,29 +81,33 @@ impl Settings {
                 && !s.bucket.is_empty())
             .then_some(s)
         };
-        let drive = {
-            let s = DriveSettings {
-                client_id: var("GDRIVE_CLIENT_ID"),
-                client_secret: var("GDRIVE_CLIENT_SECRET"),
-                refresh_token: var("GDRIVE_REFRESH_TOKEN"),
-                folder_id: var("GDRIVE_FOLDER_ID"),
-                folder_name: match var("GDRIVE_FOLDER_NAME") {
-                    n if n.is_empty() => "Ilmeee Cloud Backups".into(),
-                    n => n,
-                },
-                endpoint: var("GDRIVE_ENDPOINT"),
-            };
-            (!s.client_id.is_empty() && !s.client_secret.is_empty() && !s.refresh_token.is_empty())
-                .then_some(s)
+        let drive = DriveSettings {
+            client_id: var("GDRIVE_CLIENT_ID"),
+            client_secret: var("GDRIVE_CLIENT_SECRET"),
+            refresh_token: var("GDRIVE_REFRESH_TOKEN"),
+            folder_id: var("GDRIVE_FOLDER_ID"),
+            folder_name: match var("GDRIVE_FOLDER_NAME") {
+                n if n.is_empty() => "Ilmeee Cloud Backups".into(),
+                n => n,
+            },
+            endpoint: var("GDRIVE_ENDPOINT"),
         };
         Self {
             r2,
-            drive,
+            drive_env: drive,
             admin_password: var("ADMIN_PASSWORD"),
             backup_interval: Duration::from_secs(num::<u64>("BACKUP_INTERVAL_HOURS", 24) * 3600),
             backup_keep: num("BACKUP_KEEP", 7usize).max(1),
             drive_full_exports: num("BACKUP_DRIVE_FULL", 1u8) != 0,
         }
+    }
+}
+
+impl DriveSettings {
+    pub fn complete(&self) -> bool {
+        !self.client_id.is_empty()
+            && !self.client_secret.is_empty()
+            && !self.refresh_token.is_empty()
     }
 }
 

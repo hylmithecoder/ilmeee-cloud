@@ -30,7 +30,8 @@ make run                # http://127.0.0.1:9240/admin , ws://127.0.0.1:9240/ws
 make lint test
 ```
 
-Tanpa `R2_*`, file disimpan di disk server. Tanpa `GDRIVE_*`, backup hanya ke R2.
+Tanpa `R2_*`, file disimpan di disk server. Tanpa Google Drive (env atau Connect di
+dashboard), backup hanya ke R2.
 Tanpa `ADMIN_PASSWORD`, dashboard mati.
 
 Kalau mengembangkan crate realtime-nya sekaligus, buat `.cargo/config.toml` (sudah di-ignore):
@@ -53,8 +54,9 @@ ilmeee-realtime = { path = "../GameEngine/server/realtime" }
 | `R2_PREFIX` | — | Prefix key, mis. `ilmeee` (kosong = root bucket) |
 | `R2_ENDPOINT` | — | Override endpoint (bucket EU: `https://<account>.eu.r2.cloudflarestorage.com`) |
 | `ADMIN_PASSWORD` | untuk dashboard | Password `/admin` |
-| `GDRIVE_CLIENT_ID`, `GDRIVE_CLIENT_SECRET` | untuk Drive | OAuth client tipe *Desktop app* |
-| `GDRIVE_REFRESH_TOKEN` | untuk Drive | Dari `ilmeee-cloud drive-auth` (lihat di bawah) |
+| `GDRIVE_CLIENT_ID`, `GDRIVE_CLIENT_SECRET` | — | OAuth client (atau isi di dashboard, lihat di bawah) |
+| `GDRIVE_REFRESH_TOKEN` | — | Biasanya tidak perlu: pakai **Connect** di dashboard |
+| `PUBLIC_URL` | — | URL publik server untuk redirect login Google (default: dari header tunnel) |
 | `GDRIVE_FOLDER_NAME` | — | Default `Ilmeee Cloud Backups` (dibuat otomatis) |
 | `BACKUP_INTERVAL_HOURS` | — | Default `24`; `0` = manual saja |
 | `BACKUP_KEEP` | — | Default `7` backup terbaru per jenis / per workspace |
@@ -77,7 +79,11 @@ Isi bucket:
 <prefix>/backups/state/state-<waktu>.tar.gz     backup state
 ```
 
-## Setup Google Drive
+## Setup Google Drive (opsional)
+
+**File asset project selalu disimpan di R2** (`blobs/`): setiap save/import di editor
+langsung di-upload ke sana. Google Drive hanya **tujuan backup kedua** (state + export
+workspace) dan boleh tidak diatur.
 
 Backup memakai akun Google kamu sendiri dengan scope `drive.file`, jadi server hanya
 bisa melihat file yang dibuatnya sendiri.
@@ -86,12 +92,22 @@ bisa melihat file yang dibuatnya sendiri.
 2. *OAuth consent screen*: tipe External, tambahkan email kamu sebagai test user, lalu
    **Publish app** (status *In production*). Kalau tetap *Testing*, refresh token
    kedaluwarsa setelah 7 hari. `drive.file` bukan scope sensitif, jadi tidak perlu verifikasi.
-3. *Credentials* → *Create OAuth client ID* → tipe **Desktop app**. Salin client ID dan secret.
-4. Di komputer yang ada browser-nya (bukan di VPS):
-   ```bash
-   GDRIVE_CLIENT_ID=... GDRIVE_CLIENT_SECRET=... cargo run -- drive-auth
-   ```
-   Login, izinkan, lalu salin refresh token yang tercetak ke `GDRIVE_REFRESH_TOKEN` di server.
+3. *Credentials* → *Create OAuth client ID* → tipe **Web application**. Di
+   *Authorized redirect URIs* isi `https://<domain>/admin/drive/callback`
+   (dashboard menampilkan URI persisnya di kartu **Google Drive**).
+4. Buka `/admin` → kartu **Google Drive** → isi *client ID* + *secret* → **Simpan client** →
+   **Connect Google Drive** → login dan izinkan. Selesai: tanpa restart, tanpa menyalin token.
+   Token disimpan di `RT_DATA_DIR/.drive-auth.json` (izin 600; nama diawali titik supaya
+   tidak ikut ke tarball backup). **Disconnect** menghapus dan me-revoke token.
+
+Catatan:
+- Client ID/secret/refresh token juga bisa lewat environment (`GDRIVE_CLIENT_ID`,
+  `GDRIVE_CLIENT_SECRET`, `GDRIVE_REFRESH_TOKEN`); nilai env selalu menang per field.
+- URL publik diambil dari header tunnel (`X-Forwarded-Proto` / `X-Forwarded-Host` / `Host`).
+  Kalau salah (mis. di balik proxy lain), set `PUBLIC_URL=https://<domain>`.
+- Cara lama tetap ada: client tipe **Desktop app** +
+  `GDRIVE_CLIENT_ID=... GDRIVE_CLIENT_SECRET=... cargo run -- drive-auth` di komputer
+  yang ada browser-nya, lalu salin token ke `GDRIVE_REFRESH_TOKEN`.
 
 ## Backup
 

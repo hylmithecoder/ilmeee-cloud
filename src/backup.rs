@@ -75,7 +75,8 @@ pub enum Job {
 pub struct Backups {
     app: Arc<AppState>,
     r2: Option<Arc<R2>>,
-    drive: Option<Arc<Drive>>,
+    /// Swapped by the dashboard's Connect / Disconnect (drive_auth.rs).
+    drive: std::sync::RwLock<Option<Arc<Drive>>>,
     keep: usize,
     interval: Duration,
     full_exports: bool,
@@ -118,7 +119,7 @@ impl Backups {
         Arc::new(Self {
             app,
             r2,
-            drive,
+            drive: std::sync::RwLock::new(drive),
             keep: settings.backup_keep,
             interval: settings.backup_interval,
             full_exports: settings.drive_full_exports,
@@ -128,8 +129,16 @@ impl Backups {
         })
     }
 
+    pub fn drive(&self) -> Option<Arc<Drive>> {
+        self.drive.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_drive(&self, drive: Option<Arc<Drive>>) {
+        *self.drive.write().unwrap_or_else(|e| e.into_inner()) = drive;
+    }
+
     pub fn drive_configured(&self) -> bool {
-        self.drive.is_some()
+        self.drive().is_some()
     }
 
     pub fn status(&self) -> Status {
@@ -200,7 +209,7 @@ impl Backups {
         match &job {
             Job::Scheduled => {
                 self.state_backup().await;
-                if self.full_exports && self.drive.is_some() {
+                if self.full_exports && self.drive_configured() {
                     for room in self.changed_rooms() {
                         self.export_workspace(&room).await;
                     }
@@ -293,7 +302,7 @@ impl Backups {
                 Err(e) => errors.push(format!("r2: {e}")),
             }
         }
-        if let Some(drive) = &self.drive {
+        if let Some(drive) = &self.drive() {
             match drive.upload(&path, &name, GZ).await {
                 Ok(_) => {
                     entry.targets.push("drive".into());
@@ -304,7 +313,7 @@ impl Backups {
                 Err(e) => errors.push(format!("drive: {e}")),
             }
         }
-        if self.r2.is_none() && self.drive.is_none() {
+        if self.r2.is_none() && !self.drive_configured() {
             // Nowhere to send it: keep the newest ones next to the data.
             entry.targets.push("local".into());
             prune_local(&self.dir, "state-", self.keep);
@@ -329,7 +338,7 @@ impl Backups {
             targets: vec![],
             error: None,
         };
-        let Some(drive) = self.drive.clone() else {
+        let Some(drive) = self.drive() else {
             entry.error = Some("Google Drive is not configured".into());
             self.record(entry);
             return;
@@ -427,7 +436,7 @@ impl Backups {
             },
             None => serde_json::Value::Null,
         };
-        let drive = match &self.drive {
+        let drive = match &self.drive() {
             Some(d) => match d.list().await {
                 Ok(v) => serde_json::to_value(v).unwrap_or_default(),
                 Err(e) => serde_json::json!({"error": e}),

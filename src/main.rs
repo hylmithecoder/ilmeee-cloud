@@ -11,6 +11,7 @@
 mod backup;
 mod dashboard;
 mod drive;
+mod drive_auth;
 mod r2;
 mod settings;
 
@@ -89,10 +90,6 @@ async fn serve() -> Result<(), String> {
             None
         }
     };
-    let drive = s.drive.clone().map(|d| Arc::new(drive::Drive::new(d)));
-    if drive.is_none() {
-        tracing::info!("GDRIVE_* not set: backups go to R2 only (no Google Drive)");
-    }
 
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = TcpListener::bind(&addr)
@@ -103,19 +100,31 @@ async fn serve() -> Result<(), String> {
         version = env!("CARGO_PKG_VERSION"),
         realtime = ilmeee_realtime::server::VERSION,
         r2 = r2.is_some(),
-        drive = drive.is_some(),
         dashboard = !s.admin_password.is_empty(),
         "ilmeee-cloud listening"
     );
 
     // The dashboard and backups need the server state, which run_with creates;
     // both hooks get it (on_start runs before routes are built).
-    let backups_slot: Arc<std::sync::OnceLock<Arc<backup::Backups>>> = Arc::default();
+    type Slot = (Arc<backup::Backups>, Arc<drive_auth::DriveAuth>);
+    let backups_slot: Arc<std::sync::OnceLock<Slot>> = Arc::default();
     let on_start = {
-        let (r2, drive, s, slot) = (r2.clone(), drive.clone(), s.clone(), backups_slot.clone());
+        let (r2, s, slot) = (r2.clone(), s.clone(), backups_slot.clone());
         Box::new(move |app: Arc<ilmeee_realtime::AppState>| {
-            let b = backup::Backups::new(app, r2.clone(), drive, &s);
-            let _ = slot.set(b.clone());
+            let data_dir = app.cfg.data_dir.clone().unwrap_or_default();
+            let b = backup::Backups::new(app, r2.clone(), None, &s);
+            // Google Drive (optional backup target): environment and/or the
+            // dashboard's Connect (RT_DATA_DIR/.drive-auth.json).
+            let auth = drive_auth::DriveAuth::new(data_dir, s.drive_env.clone(), b.clone());
+            auth.apply();
+            if b.drive_configured() {
+                tracing::info!("Google Drive backups on");
+            } else {
+                tracing::info!(
+                    "Google Drive not connected: backups go to R2 only (connect it in /admin)"
+                );
+            }
+            let _ = slot.set((b.clone(), auth));
             tokio::spawn(b.schedule());
             if let Some(r2) = r2 {
                 // Keep the blob index honest if objects are changed by hand.
@@ -135,11 +144,12 @@ async fn serve() -> Result<(), String> {
     let routes = (!s.admin_password.is_empty()).then(|| {
         let (r2, slot, s) = (r2.clone(), backups_slot.clone(), s.clone());
         Box::new(move |app: Arc<ilmeee_realtime::AppState>| {
-            let backups = slot.get().cloned().expect("on_start runs first");
+            let (backups, drive_auth) = slot.get().cloned().expect("on_start runs first");
             dashboard::routes(dashboard::Dashboard::new(
                 app,
                 r2,
                 backups,
+                drive_auth,
                 s.admin_password.clone(),
                 s.backup_interval.as_secs() / 3600,
                 s.backup_keep,

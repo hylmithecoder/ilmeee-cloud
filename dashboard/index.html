@@ -61,6 +61,11 @@
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
   button.primary:hover { filter: brightness(1.08); }
+  .drive-box { display: grid; gap: 8px; font-size: 13px; }
+  .drive-box input { width: 100%; box-sizing: border-box; font: inherit; padding: 7px 9px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+  .drive-box .uri { font-family: var(--mono); font-size: 12px; word-break: break-all;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   button.small { padding: 4px 10px; font-size: 12px; }
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
@@ -147,6 +152,8 @@
           <button class="primary" id="btn-state">Backup state sekarang</button>
           <button id="btn-scheduled">Jalankan backup lengkap</button>
         </div>
+        <h2 style="margin-top:20px">Google Drive <span class="spacer"></span><span id="drive-pill"></span></h2>
+        <div id="drive-box" class="drive-box"><span class="muted">—</span></div>
         <h2 style="margin-top:20px">Riwayat</h2>
         <ul class="history" id="history"></ul>
         <div class="empty" id="history-empty" hidden>Belum ada backup.</div>
@@ -349,6 +356,60 @@
     if (b) startBackup({ kind: "workspace", room: b.dataset.export }, "Export " + b.dataset.export);
   });
 
+  // ---- Google Drive login (optional backup target; project files live in R2)
+  async function loadDrive() {
+    let d;
+    try { d = await api("/admin/api/drive"); } catch (e) { return; }
+    const src = (s) => s === "env" ? "environment" : s === "dashboard" ? "dashboard" : "—";
+    $("drive-pill").innerHTML = d.connected
+      ? '<span class="pill ok">terhubung</span>' : '<span class="pill warn">belum terhubung</span>';
+    let h = "";
+    if (d.connected) {
+      h += `<div>Backup state + export workspace juga dikirim ke folder <b>${esc(d.folder_name)}</b>.
+        <span class="muted">Token dari ${src(d.token_source)}${d.connected_unix ? " · sejak " + when(d.connected_unix) : ""}.</span></div>`;
+      if (d.token_source === "dashboard")
+        h += '<div class="actions"><button id="drive-disconnect">Disconnect</button></div>';
+    } else {
+      h += `<div class="muted">Opsional. File asset utama tetap di R2; Drive hanya salinan backup.</div>`;
+      if (d.client_source !== "env") {
+        h += `<input id="drive-id" placeholder="OAuth client ID" autocomplete="off">
+          <input id="drive-secret" type="password" placeholder="Client secret ${d.client_set ? "(tersimpan; isi untuk mengganti)" : ""}" autocomplete="off">
+          <div class="actions"><button id="drive-save">Simpan client</button></div>`;
+      } else {
+        h += '<div class="muted">Client ID/secret dari environment (GDRIVE_CLIENT_*).</div>';
+      }
+      h += `<div class="actions"><button class="primary" id="drive-connect" ${d.client_set ? "" : "disabled"}>Connect Google Drive</button></div>`;
+    }
+    h += `<div class="muted">Google Cloud Console → Credentials → OAuth client tipe <b>Web application</b> →
+      Authorized redirect URIs, isi:</div><div class="uri">${esc(d.redirect_uri || "(set PUBLIC_URL)")}</div>`;
+    $("drive-box").innerHTML = h;
+  }
+  $("drive-box").addEventListener("click", async (e) => {
+    const id = e.target.id;
+    try {
+      if (id === "drive-save") {
+        await api("/admin/api/drive/client", { method: "POST", body: JSON.stringify({
+          client_id: $("drive-id").value, client_secret: $("drive-secret").value }) });
+        toast("Client disimpan. Sekarang klik Connect.");
+        loadDrive();
+      } else if (id === "drive-connect") {
+        const r = await api("/admin/api/drive/connect", { method: "POST", body: "{}" });
+        window.location.href = r.url;
+      } else if (id === "drive-disconnect") {
+        if (!confirm("Putuskan Google Drive? Backup berikutnya hanya ke R2.")) return;
+        await api("/admin/api/drive/disconnect", { method: "POST", body: "{}" });
+        toast("Google Drive diputus.");
+        loadDrive(); refresh();
+      }
+    } catch (err) { if (err.message !== "login") toast("Gagal: " + err.message); }
+  });
+  {
+    const q = new URLSearchParams(location.search);
+    if (q.get("drive") === "ok") setTimeout(() => toast("Google Drive terhubung."), 300);
+    else if (q.get("drive") === "error") setTimeout(() => toast("Google Drive gagal: " + (q.get("msg") || "")), 300);
+    if (q.has("drive")) history.replaceState(null, "", "/admin");
+  }
+
   async function refresh() {
     try {
       const [o, r] = await Promise.all([api("/admin/api/overview"), api("/admin/api/rooms")]);
@@ -361,7 +422,7 @@
     }
   }
   let timer = null;
-  function start() { refresh(); loadBackups(); stop(); timer = setInterval(refresh, 5000); }
+  function start() { refresh(); loadBackups(); loadDrive(); stop(); timer = setInterval(refresh, 5000); }
   function stop() { if (timer) clearInterval(timer); timer = null; }
 
   // Logged in already? The API answers 401 otherwise.
