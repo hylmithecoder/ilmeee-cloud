@@ -4,24 +4,35 @@
 //!   blobs/<aa>/<sha256>          project files, content-addressed
 //!   backups/state/<name>.tar.gz  room + manifest snapshots (backup.rs)
 //!
+//! Editors upload blobs straight into the bucket with presigned PUT URLs
+//! (`presign_put`), each signed for one exact size and SHA-256 checksum, so
+//! R2 itself rejects other content; `confirm_put` then checks the object
+//! (HEAD with the stored checksum, else a full read) before it is indexed.
+//!
 //! Which blobs exist is kept in memory (listed once at start, then updated on
 //! every put/delete, and re-listed hourly), because the realtime server asks
 //! for thousands of hashes at once on a publish.
 
 use aws_sdk_s3::Client;
-use aws_sdk_s3::config::{Credentials, Region};
+use aws_sdk_s3::config::{Credentials, Region, RequestChecksumCalculation};
+use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
-use aws_sdk_s3::types::{Delete, ObjectIdentifier};
+use aws_sdk_s3::types::{ChecksumMode, Delete, ObjectIdentifier};
 use axum::body::Body;
+use base64::Engine as _;
 use futures_util::future::BoxFuture;
-use ilmeee_realtime::RemoteBlobs;
 use ilmeee_realtime::files::valid_hash;
+use ilmeee_realtime::{DirectUpload, RemoteBlobs};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::RwLock;
 use std::time::{Duration, SystemTime};
 
 use crate::settings::R2Settings;
+
+/// How long a presigned upload URL works. Editors ask for URLs in small
+/// batches right before uploading them.
+const PRESIGN_TTL: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Copy, Debug)]
 struct Meta {
@@ -39,6 +50,10 @@ pub struct Object {
 
 pub struct R2 {
     client: Client,
+    /// Same account, but the SDK adds no checksums of its own: a presigned
+    /// URL then carries exactly the SHA-256 we sign (an SDK-made CRC of the
+    /// empty presign body would make every upload fail).
+    presigner: Client,
     bucket: String,
     prefix: String,
     index: RwLock<HashMap<String, Meta>>,
@@ -61,8 +76,13 @@ impl R2 {
             ))
             .force_path_style(true)
             .build();
+        let presign_conf = conf
+            .to_builder()
+            .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
+            .build();
         let r2 = Self {
             client: Client::from_conf(conf),
+            presigner: Client::from_conf(presign_conf),
             bucket: s.bucket.clone(),
             prefix: s.prefix.clone(),
             index: RwLock::new(HashMap::new()),
@@ -212,6 +232,47 @@ impl R2 {
     }
 }
 
+impl R2 {
+    /// Hashes an object by reading it (when R2 has no stored checksum).
+    async fn sha256_of(&self, key: &str) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let obj = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| format!("get {key}: {}", err_text(&e)))?;
+        let mut body = obj.body;
+        let mut h = Sha256::new();
+        while let Some(chunk) = body.try_next().await.map_err(|e| e.to_string())? {
+            h.update(&chunk);
+        }
+        Ok(hex::encode(h.finalize()))
+    }
+
+    async fn delete_blob(&self, hash: &str) {
+        let key = self.blob_key(hash);
+        if let Err(e) = self
+            .client
+            .delete_object()
+            .bucket(&self.bucket)
+            .key(&key)
+            .send()
+            .await
+        {
+            tracing::warn!(%key, error = %err_text(&e), "R2 delete failed");
+        }
+    }
+}
+
+/// SHA-256 hex → the base64 form S3 checksums use.
+fn checksum_b64(hash: &str) -> Option<String> {
+    let raw = hex::decode(hash).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(raw))
+}
+
 fn err_text<E: std::error::Error>(e: &E) -> String {
     // The SDK's Display is just "service error"; the source chain has the reason.
     let mut s = e.to_string();
@@ -325,5 +386,87 @@ impl RemoteBlobs for R2 {
                 0
             }
         }
+    }
+
+    fn presign_put<'a>(
+        &'a self,
+        hash: &'a str,
+        len: u64,
+    ) -> BoxFuture<'a, Result<Option<DirectUpload>, String>> {
+        Box::pin(async move {
+            let checksum = checksum_b64(hash)
+                .filter(|_| valid_hash(hash))
+                .ok_or("bad hash")?;
+            let cfg = PresigningConfig::expires_in(PRESIGN_TTL).map_err(|e| e.to_string())?;
+            let req = self
+                .presigner
+                .put_object()
+                .bucket(&self.bucket)
+                .key(self.blob_key(hash))
+                .content_length(len as i64)
+                .content_type("application/octet-stream")
+                .checksum_sha256(checksum)
+                .presigned(cfg)
+                .await
+                .map_err(|e| format!("presign: {}", err_text(&e)))?;
+            let headers = req
+                .headers()
+                .filter(|(k, _)| {
+                    !k.eq_ignore_ascii_case("host") && !k.eq_ignore_ascii_case("content-length")
+                })
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            Ok(Some(DirectUpload {
+                url: req.uri().to_string(),
+                headers,
+            }))
+        })
+    }
+
+    fn confirm_put<'a>(&'a self, hash: &'a str, len: u64) -> BoxFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let Some(checksum) = checksum_b64(hash).filter(|_| valid_hash(hash)) else {
+                return Ok(false);
+            };
+            let key = self.blob_key(hash);
+            let head = match self
+                .client
+                .head_object()
+                .bucket(&self.bucket)
+                .key(&key)
+                .checksum_mode(ChecksumMode::Enabled)
+                .send()
+                .await
+            {
+                Ok(h) => h,
+                Err(e) if e.as_service_error().is_some_and(|s| s.is_not_found()) => {
+                    return Ok(false);
+                }
+                Err(e) => return Err(format!("head {key}: {}", err_text(&e))),
+            };
+            let size = head.content_length().unwrap_or(-1);
+            let verified = size == len as i64
+                && match head.checksum_sha256() {
+                    Some(c) => c == checksum,
+                    // Uploaded without a checksum R2 kept: read it back.
+                    None => self.sha256_of(&key).await? == hash,
+                };
+            if !verified {
+                tracing::warn!(%hash, size, "direct upload does not match; deleted");
+                self.delete_blob(hash).await;
+                return Ok(false);
+            }
+            self.index
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    hash.to_string(),
+                    Meta {
+                        size: len,
+                        modified: SystemTime::now(),
+                    },
+                );
+            Ok(true)
+        })
     }
 }

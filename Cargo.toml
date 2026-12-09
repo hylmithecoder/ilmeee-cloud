@@ -15,6 +15,7 @@ ilmeee-realtime = { git = "https://github.com/hylmithecoder/gameengine", branch 
 aws-config = { version = "1.13", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }
 aws-sdk-s3 = { version = "1.163", default-features = false, features = ["behavior-version-latest", "rt-tokio", "default-https-client"] }
 axum = "0.8"
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 flate2 = "1.1"
 futures-util = "0.3"

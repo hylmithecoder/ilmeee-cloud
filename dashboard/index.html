@@ -246,7 +246,9 @@
     $("s-rooms").textContent = o.rooms;
     $("s-rooms-hint").textContent = `maks ${o.limits.max_rooms} · ${o.limits.max_peers_per_room} peer/workspace`;
     $("s-peers").textContent = o.peers;
-    $("s-peers-hint").textContent = o.peers ? "sedang mengedit" : "tidak ada yang online";
+    $("s-peers-hint").textContent = o.peers
+      ? (o.voice ? `${o.voice} di voice chat` : "sedang mengedit")
+      : "tidak ada yang online";
     const st = o.storage;
     if (st.backend === "off") {
       $("s-storage").textContent = "mati"; $("s-storage-hint").textContent = "file project nonaktif";
@@ -294,11 +296,11 @@
     $("rooms-count").textContent = list.length ? list.length + " workspace" : "";
     $("rooms").innerHTML = list.map((r) => {
       const peers = r.peers.length
-        ? `<div class="peers">${r.peers.map((p) => `<span class="peer"><i style="background:${color(p.color)}"></i>${esc(p.name)}</span>`).join("")}</div>`
+        ? `<div class="peers">${r.peers.map((p) => `<span class="peer"${p.voice ? ' title="di voice chat"' : ""}><i style="background:${color(p.color)}"></i>${esc(p.name)}${p.voice ? " 🎙" : ""}</span>`).join("")}</div>`
         : '<span class="muted">—</span>';
       const files = r.files ? `${r.files.count} · ${bytes(r.files.bytes)}` : '<span class="muted">—</span>';
       return `<tr>
-        <td class="name">${esc(r.name)}</td>
+        <td class="name">${esc(r.name)}${r.chat_messages ? `<div class="muted" style="font-weight:400">${r.chat_messages} chat · terakhir ${ago(r.chat_last_unix)}</div>` : ""}</td>
         <td>${peers}</td>
         <td class="num">${r.objects}</td>
         <td class="num">${files}</td>

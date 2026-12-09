@@ -62,6 +62,8 @@ ilmeee-realtime = { path = "../GameEngine/server/realtime" }
 | `BACKUP_KEEP` | — | Default `7` backup terbaru per jenis / per workspace |
 | `BACKUP_DRIVE_FULL` | — | Default `1`: export workspace yang berubah ke Drive tiap jadwal |
 | `RT_MAX_*`, `RT_ROOM_TTL_SECS`, `RUST_LOG` | — | Sama seperti server realtime ([docs](https://github.com/hylmithecoder/GameEngine/blob/main/docs/RealtimeCollab.md)) |
+| `RT_MAX_VOICE` | `16` | Maks orang di voice chat per workspace (audio di-relay, upload server ≈ pembicara × pendengar × 24–64 kbit/s) |
+| `RT_CHAT_HISTORY`, `RT_MAX_CHAT_CHARS` | `500`, `2000` | Riwayat chat yang disimpan per workspace (ikut state room, ikut backup) dan panjang maks 1 pesan |
 
 `RT_MAX_STORAGE_BYTES` (default 16 GiB) dihitung dari total isi R2.
 

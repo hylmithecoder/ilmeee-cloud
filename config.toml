@@ -1,0 +1,3 @@
+# Local development: use the engine checkout next to this repo (ignored by git).
+[patch."https://github.com/hylmithecoder/gameengine"]
+ilmeee-realtime = { path = "../../C++/GameEngine/server/realtime" }
